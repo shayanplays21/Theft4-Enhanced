@@ -11,6 +11,11 @@ int main() {
     assert(!theft4_is_legacy_ipad(true, 8 * GiB));
     assert(!theft4_is_legacy_ipad(false, 4 * GiB));
     assert(!theft4_is_legacy_ipad(true, 0));
+    assert(theft4_is_low_memory_ipad(true, 3 * GiB));
+    assert(theft4_is_low_memory_ipad(true, 3072 * MiB));
+    assert(!theft4_is_low_memory_ipad(true, 4 * GiB));
+    assert(!theft4_is_low_memory_ipad(false, 3 * GiB));
+    assert(!theft4_is_low_memory_ipad(true, 0));
     assert(theft4_is_6gb_iphone(false, 6 * GiB));
     assert(theft4_is_6gb_iphone(false, 5662 * MiB));
     assert(!theft4_is_6gb_iphone(false, 4 * GiB));
