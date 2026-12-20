@@ -6,32 +6,33 @@
 #include <math.h>
 #include "theft4_touch_input.h"
 
-typedef struct { const char *label; CGFloat x, y, w, h; uint16_t button; int trigger; } PadControl;
+typedef struct { const char *label; const char *symbol; CGFloat x, y, w, h; uint16_t button; int trigger; } PadControl;
 // XeniOS FPS Compact normalized positions, with explicit D-pad / stick-click
 // buttons instead of its editor's combined ring and secondary tap gestures.
 static const PadControl controls[] = {
-    {"Move", .055, .56, .190, .315, 0, 0},
-    {"Back", .390, .045, .080, .112, 0x20, 0},
-    {"Start", .495, .045, .085, .112, 0x10, 0},
-    {"LB", .660, .050, .085, .112, 0x100, 0},
-    {"RB", .765, .050, .085, .112, 0x200, 0},
-    {"LT", .095, .405, .120, .110, 0, 1},
-    {"Y", .760, .455, .065, .115, 0x8000, 0},
-    {"X", .700, .585, .065, .115, 0x4000, 0},
-    {"B", .820, .585, .065, .115, 0x2000, 0},
-    {"A", .760, .715, .065, .115, 0x1000, 0},
-    {"RT", .860, .405, .120, .110, 0, 2},
-    {"↑", .315, .68, .055, .085, 0x1, 0},
-    {"↓", .315, .86, .055, .085, 0x2, 0},
-    {"←", .258, .77, .055, .085, 0x4, 0},
-    {"→", .372, .77, .055, .085, 0x8, 0},
-    {"L3", .440, .85, .065, .10, 0x40, 0},
-    {"R3", .530, .85, .065, .10, 0x80, 0},
+    {"Move", "circle.dotted", .055, .56, .190, .315, 0, 0},
+    {"Back", "chevron.backward", .390, .045, .080, .112, 0x20, 0},
+    {"Start", "pause.fill", .495, .045, .085, .112, 0x10, 0},
+    {"LB", "arrow.uturn.backward", .660, .050, .085, .112, 0x100, 0},
+    {"RB", "arrow.uturn.forward", .765, .050, .085, .112, 0x200, 0},
+    {"LT", "scope", .095, .405, .120, .110, 0, 1},
+    {"Y", "car.side.fill", .760, .455, .065, .115, 0x8000, 0},
+    {"X", "arrow.clockwise", .700, .585, .065, .115, 0x4000, 0},
+    {"B", "figure.boxing", .820, .585, .065, .115, 0x2000, 0},
+    {"A", "figure.run", .760, .715, .065, .115, 0x1000, 0},
+    {"RT", "burst.fill", .860, .405, .120, .110, 0, 2},
+    {"↑", "phone.fill", .315, .68, .055, .085, 0x1, 0},
+    {"↓", "arrow.down", .315, .86, .055, .085, 0x2, 0},
+    {"←", "chevron.left", .258, .77, .055, .085, 0x4, 0},
+    {"→", "chevron.right", .372, .77, .055, .085, 0x8, 0},
+    {"L3", "figure.walk", .440, .85, .065, .10, 0x40, 0},
+    {"R3", "camera.rotate.fill", .530, .85, .065, .10, 0x80, 0},
 };
 static const NSInteger controlCount = sizeof(controls) / sizeof(controls[0]);
 
 @interface Theft4TouchControls () {
     NSMutableArray<UILabel *> *_labels;
+    NSMutableArray<UIImageView *> *_icons;
     NSMapTable<UITouch *, NSNumber *> *_captures;
     UIView *_stickKnob;
     NSTimer *_lookTimer;
@@ -51,13 +52,21 @@ static const NSInteger controlCount = sizeof(controls) / sizeof(controls[0]);
         self.accessibilityIdentifier = @"game.touchControls";
         _captures = [NSMapTable strongToStrongObjectsMapTable];
         _labels = [NSMutableArray new];
+        _icons = [NSMutableArray new];
+        UIImageSymbolConfiguration *symbolConfiguration =
+            [UIImageSymbolConfiguration configurationWithPointSize:22
+                weight:UIImageSymbolWeightSemibold scale:UIImageSymbolScaleMedium];
         for (NSInteger i = 0; i < controlCount; ++i) {
             UILabel *label = [UILabel new];
-            label.text = [NSString stringWithUTF8String:controls[i].label];
+            UIImage *symbol = [UIImage systemImageNamed:
+                [NSString stringWithUTF8String:controls[i].symbol]
+                withConfiguration:symbolConfiguration];
+            label.text = symbol ? nil : [NSString stringWithUTF8String:controls[i].label];
             label.textAlignment = NSTextAlignmentCenter;
             label.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
             label.adjustsFontSizeToFitWidth = YES;
             label.textColor = UIColor.whiteColor;
+            label.accessibilityLabel = [NSString stringWithUTF8String:controls[i].label];
             label.backgroundColor = [UIColor colorWithWhite:0 alpha:.25];
             label.layer.borderColor = [UIColor colorWithWhite:1 alpha:.55].CGColor;
             label.layer.borderWidth = 1.5;
@@ -65,6 +74,15 @@ static const NSInteger controlCount = sizeof(controls) / sizeof(controls[0]);
             label.userInteractionEnabled = NO;
             [_labels addObject:label];
             [self addSubview:label];
+
+            UIImageView *icon = [[UIImageView alloc] initWithImage:symbol];
+            icon.contentMode = UIViewContentModeScaleAspectFit;
+            icon.tintColor = UIColor.whiteColor;
+            icon.userInteractionEnabled = NO;
+            icon.accessibilityElementsHidden = YES;
+            icon.alpha = i == 0 ? .20 : .92;
+            [label addSubview:icon];
+            [_icons addObject:icon];
         }
         _stickKnob = [UIView new];
         _stickKnob.userInteractionEnabled = NO;
@@ -91,6 +109,9 @@ static const NSInteger controlCount = sizeof(controls) / sizeof(controls[0]);
         _labels[i].frame = CGRectMake(area.origin.x + c.x * area.size.width,
             area.origin.y + c.y * area.size.height, w, h);
         _labels[i].layer.cornerRadius = i == 0 ? w / 2 : MIN(w, h) / 3;
+        CGFloat iconSize = MIN(w, h) * (i == 0 ? .34 : .48);
+        _icons[i].frame = CGRectMake((w - iconSize) / 2, (h - iconSize) / 2,
+                                     iconSize, iconSize);
     }
     CGFloat diameter = _labels[0].bounds.size.width * .36;
     _stickKnob.bounds = CGRectMake(0, 0, diameter, diameter);
