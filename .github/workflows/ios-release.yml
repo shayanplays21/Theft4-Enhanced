@@ -1,6 +1,18 @@
 name: iOS iPad Release
 
 on:
+  push:
+    branches: [feature/local-aes-key-import]
+    paths:
+      - '.github/workflows/ios-release.yml'
+      - 'CMakeLists.txt'
+      - 'CMakePresets.json'
+      - 'cmake/**'
+      - 'ios/**'
+      - 'tools/**'
+      - 'thirdparty/**'
+      - 'glue/**'
+      - 'tests/ios/**'
   workflow_dispatch:
     inputs:
       app_version:
