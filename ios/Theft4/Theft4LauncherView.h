@@ -37,6 +37,7 @@
 @property(nonatomic, readonly) UIButton *restoreGraphicsButton;
 #ifdef THEFT4_BC_TEXTURE_COMPATIBILITY
 @property(nonatomic, readonly) UISwitch *astcConversion;
+@property(nonatomic, readonly) UIButton *importAESKeyButton;
 @property(nonatomic, readonly) UIButton *deleteTextureCacheButton;
 #endif
 @property(nonatomic, readonly) UIButton *downloadLogButton;
