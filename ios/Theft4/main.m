@@ -543,6 +543,7 @@ static BOOL Theft4InstallSaveExport(NSURL *selected, NSURL *support, NSURL *docu
     UIButton *_exportSavesButton;
     UIButton *_importSavesButton;
     UIDocumentPickerViewController *_saveImportPicker;
+    UIDocumentPickerViewController *_aesKeyPicker;
     BOOL _saveTransferBusy;
     Theft4TouchControls *_touchControls;
     BOOL _gamePresentation;
@@ -866,6 +867,8 @@ static void bootEvent(void *context, const char *event) {
     _astcConversion.on = Theft4DeviceNeedsBCTexturePreparation();
     _astcConversion.enabled = NO;
 #endif
+    [_bringupOverlay.importAESKeyButton addTarget:self action:@selector(importAESKeyFromFiles)
+        forControlEvents:UIControlEventTouchUpInside];
     [_bringupOverlay.deleteTextureCacheButton addTarget:self action:@selector(confirmDeleteTextureCache)
         forControlEvents:UIControlEventTouchUpInside];
 #endif
@@ -1733,8 +1736,47 @@ static void bootEvent(void *context, const char *event) {
     [self presentViewController:picker animated:YES completion:nil];
 }
 
+- (void)importAESKeyFromFiles {
+    if (_texturePreparation.running || _textureCacheDeleting || _saveTransferBusy || !_gameURL || _aesKeyPicker) return;
+    _aesKeyPicker = [[UIDocumentPickerViewController alloc]
+        initForOpeningContentTypes:@[UTTypeData] asCopy:YES];
+    _aesKeyPicker.delegate = self;
+    _aesKeyPicker.allowsMultipleSelection = NO;
+    [self presentViewController:_aesKeyPicker animated:YES completion:nil];
+}
+
 - (void)documentPicker:(UIDocumentPickerViewController *)controller
 didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    if (controller == _aesKeyPicker) {
+        _aesKeyPicker = nil;
+        NSURL *selected = urls.firstObject;
+        if (!selected) return;
+        BOOL scoped = [selected startAccessingSecurityScopedResource];
+        NSError *error = nil;
+        NSData *key = [NSData dataWithContentsOfURL:selected options:NSDataReadingMappedIfSafe error:&error];
+        if (scoped) [selected stopAccessingSecurityScopedResource];
+        if (key.length != 32) {
+            [self showSaveMessage:@"INVALID AES KEY" detail:key ?
+                @"Choose aes_key.bin. The file must contain exactly 32 bytes." :
+                (error.localizedDescription ?: @"The selected file could not be read.")];
+            return;
+        }
+        NSURL *destination = [_gameURL URLByAppendingPathComponent:@"aes_key.bin"];
+        if (![key writeToURL:destination options:NSDataWritingAtomic error:&error]) {
+            [self showSaveMessage:@"AES KEY IMPORT FAILED"
+                detail:error.localizedDescription ?: @"Could not save aes_key.bin in the game folder."];
+            return;
+        }
+        [self record:@"texture.aes_key_imported"];
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"AES KEY IMPORTED"
+            message:@"The 32-byte key is stored locally in Theft4/game. It is not uploaded or included in the app."
+            preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:@"PREPARE TEXTURES" style:UIAlertActionStyleDefault
+            handler:^(__unused UIAlertAction *action) { [self prepareStaticTextures]; }]];
+        [alert addAction:[UIAlertAction actionWithTitle:@"LATER" style:UIAlertActionStyleCancel handler:nil]];
+        [self presentViewController:alert animated:YES completion:nil];
+        return;
+    }
     if (controller == _saveImportPicker) {
         _saveImportPicker = nil;
         NSURL *selected = urls.firstObject;
@@ -1872,6 +1914,7 @@ didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
 }
 
 - (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller {
+    if (controller == _aesKeyPicker) { _aesKeyPicker = nil; return; }
     if (controller == _saveImportPicker) {
         _saveImportPicker = nil;
         return;
