@@ -15,6 +15,14 @@ static inline bool theft4_is_legacy_ipad(bool is_ipad,
 // iOS reports slightly less than the marketed RAM capacity. Treat the
 // 5-7 GiB physical-memory band as the 6 GiB iPhone tier without maintaining a
 // fragile hardware-model allowlist.
+// The A12 iPad 8th generation and other sub-4-GiB iPads need the low
+// automatic graphics preset, not the unrestricted "Original" preset.
+static inline bool theft4_is_low_memory_ipad(bool is_ipad,
+                                              uint64_t physical_memory_bytes) {
+    return is_ipad && physical_memory_bytes > 0 &&
+           physical_memory_bytes < (UINT64_C(4) << 30);
+}
+
 static inline bool theft4_is_6gb_iphone(bool is_ipad,
                                         uint64_t physical_memory_bytes) {
     return !is_ipad && physical_memory_bytes >= (UINT64_C(5) << 30) &&

@@ -695,9 +695,13 @@ static Theft4AutomaticGraphicsTier automaticGraphicsTier(void) {
     if (!machine && uname(&systemInfo) == 0) machine = systemInfo.machine;
     if (!machine) return Theft4AutomaticGraphicsTierOriginal;
     unsigned major = 0, minor = 0;
-    if (sscanf(machine, "iPad%u,%u", &major, &minor) == 2)
+    if (sscanf(machine, "iPad%u,%u", &major, &minor) == 2) {
+        const uint64_t memory = NSProcessInfo.processInfo.physicalMemory;
+        if (theft4_is_low_memory_ipad(YES, memory))
+            return Theft4AutomaticGraphicsTierLow;
         return major == 17 && minor >= 1 && minor <= 4
             ? Theft4AutomaticGraphicsTierM5IPad : Theft4AutomaticGraphicsTierOriginal;
+    }
     if (sscanf(machine, "iPhone%u,%u", &major, &minor) != 2)
         return Theft4AutomaticGraphicsTierOriginal;
     if (major <= 16 || (major == 18 && minor == 4))
