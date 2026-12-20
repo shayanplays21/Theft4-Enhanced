@@ -66,7 +66,9 @@ jobs:
           python3 -m venv ../XeniOS/.venv
           ../XeniOS/.venv/bin/python -m pip install --disable-pip-version-check patch-ng
           export PATH="$PWD/../XeniOS/.venv/bin:$PATH"
-          python3 -c 'import patch; print("Python patch module ready:", patch.__file__)'
+          SITE_PACKAGES="$(../XeniOS/.venv/bin/python -c 'import site; print(site.getsitepackages()[0])')"
+          printf 'import patch_ng as patch\n' > "$SITE_PACKAGES/patch.py"
+          ../XeniOS/.venv/bin/python -c 'import patch; print("Python patch compatibility module ready:", patch.__file__); assert hasattr(patch, "fromfile")'
           cmake -S ../XeniOS -B ../XeniOS/build-host-ninja -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
