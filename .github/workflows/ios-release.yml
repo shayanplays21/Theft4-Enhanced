@@ -61,6 +61,8 @@ jobs:
         run: |
           set -euo pipefail
           git clone --recurse-submodules --branch xenios https://github.com/xenios-jp/XeniOS.git ../XeniOS
+          (cd ../XeniOS && python3 xenia-build.py slang)
+          test -x ../XeniOS/.slang/2026.8/bin/slangc
           cmake -S ../XeniOS -B ../XeniOS/build-host-ninja -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
