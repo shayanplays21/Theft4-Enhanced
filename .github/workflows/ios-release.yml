@@ -3,14 +3,6 @@ name: iOS iPad Release
 on:
   workflow_dispatch:
     inputs:
-      dependency_bundle_url:
-        description: "HTTPS URL to the prepared iOS dependency bundle (.tar.gz)"
-        required: true
-        type: string
-      dependency_bundle_sha256:
-        description: "SHA-256 of that exact .tar.gz file"
-        required: true
-        type: string
       app_version:
         description: "Expected app version from ios/Theft4/Info.plist.in"
         required: true
@@ -28,7 +20,7 @@ jobs:
   build:
     name: Build unsigned iPad IPA
     runs-on: macos-26
-    timeout-minutes: 180
+    timeout-minutes: 360
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
@@ -36,72 +28,89 @@ jobs:
           submodules: false
           persist-credentials: false
 
-      - name: Select Xcode and install CMake
+      - name: Select Xcode and install build tools
         run: |
+          set -euo pipefail
           sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
           brew install cmake ninja
+          if ! xcodebuild -showComponent MetalToolchain -json >/dev/null 2>&1; then
+            xcodebuild -downloadComponent MetalToolchain
+          fi
 
-      - name: Download and verify prepared iOS dependencies
-        env:
-          BUNDLE_URL: ${{ inputs.dependency_bundle_url }}
-          BUNDLE_SHA256: ${{ inputs.dependency_bundle_sha256 }}
+      - name: Initialize pinned Theft4 dependencies
         run: |
           set -euo pipefail
-          [[ "$BUNDLE_URL" == https://* ]] || { echo "::error::Dependency URL must use HTTPS"; exit 1; }
-          [[ "$BUNDLE_SHA256" =~ ^[a-fA-F0-9]{64}$ ]] || { echo "::error::SHA-256 must be 64 hexadecimal characters"; exit 1; }
-          curl --fail --location --retry 3 --retry-all-errors "$BUNDLE_URL" -o "$RUNNER_TEMP/theft4-ios-deps.tar.gz"
-          echo "$BUNDLE_SHA256  $RUNNER_TEMP/theft4-ios-deps.tar.gz" | shasum -a 256 -c -
-          mkdir -p "$RUNNER_TEMP/theft4-ios-deps"
-          tar -xzf "$RUNNER_TEMP/theft4-ios-deps.tar.gz" -C "$RUNNER_TEMP/theft4-ios-deps"
-
-      - name: Validate dependency bundle layout
-        run: |
-          set -euo pipefail
-          ROOT="$RUNNER_TEMP/theft4-ios-deps"
-          LIB="$ROOT/MoltenVK"
-          METAL="$ROOT/metal"
-          GENERATED="$ROOT/generated"
-          for f in libMoltenVK.a libMoltenVK_ShaderConverter.a libMoltenVK_Common.a libspirv-cross.a libSPIRV-Tools.a; do
-            test -s "$LIB/$f" || { echo "::error::Missing $LIB/$f"; exit 1; }
-          done
-          test -s "$METAL/manifest.tsv"
-          test -s "$METAL/Host/HOST_SHADER_MANIFEST.json"
-          compgen -G "$METAL/*.metallib" >/dev/null
-          compgen -G "$METAL/Host/*.metallib" >/dev/null
-          test -d "$GENERATED"
-          echo "THEFT4_MOLTENVK_IOS_LIB_DIR=$LIB" >> "$GITHUB_ENV"
-          echo "THEFT4_METAL_LIBRARIES=$METAL" >> "$GITHUB_ENV"
-          echo "THEFT4_METAL_HOST_LIBRARIES=$METAL/Host" >> "$GITHUB_ENV"
-          echo "THEFT4_XENIOS_GENERATED_SHADER_DIR=$GENERATED" >> "$GITHUB_ENV"
-
-      - name: Initialize pinned source dependencies
-        run: |
           python3 tools/setup_repo.py
           python3 tools/setup_repo.py --check
+
+      - name: Build required iPhoneOS MoltenVK and SPIR-V archives
+        run: |
+          set -euo pipefail
+          git clone --recurse-submodules --branch xenios https://github.com/xenios-jp/XeniOS.git ../XeniOS
+          cmake -S ../XeniOS -B ../XeniOS/build-ios-xcode -G Xcode \
+            -DCMAKE_SYSTEM_NAME=iOS \
+            -DCMAKE_OSX_SYSROOT=iphoneos \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DXENIA_ENABLE_IOS_MOLTENVK=ON
+          cmake --build ../XeniOS/build-ios-xcode --config Release \
+            --target MoltenVK MoltenVK_Common MoltenVK_ShaderConverter \
+                     spirv-cross SPIRV-Tools-static --parallel 2
+          for f in libMoltenVK.a libMoltenVK_ShaderConverter.a libMoltenVK_Common.a libspirv-cross.a libSPIRV-Tools.a; do
+            test -s "../XeniOS/build-ios-xcode/obj/iOS/Release/$f" || { echo "::error::XeniOS did not produce $f"; exit 1; }
+          done
+
+      - name: Export and compile the complete Metal shader libraries
+        run: |
+          set -euo pipefail
+          cmake -S tools/direct-metal -B out/direct-metal/build -DCMAKE_BUILD_TYPE=Release
+          cmake --build out/direct-metal/build --parallel 2
+          out/direct-metal/build/metal_shader_export out/direct-metal/corpus
+          out/direct-metal/build/metal_host_shader_export out/direct-metal/host-corpus
+          python3 tools/direct-metal/compile_shaders.py out/direct-metal/corpus out/direct-metal/ios --platform ios --jobs 2
+          python3 tools/direct-metal/compile_shaders.py out/direct-metal/host-corpus out/direct-metal/ios/Host --platform ios --jobs 2
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          for path in (Path("out/direct-metal/ios/COMPILATION.json"),
+                       Path("out/direct-metal/ios/Host/COMPILATION.json")):
+              report = json.loads(path.read_text())
+              if report["sources"] == 0 or report["rejected"]:
+                  raise SystemExit(f"Metal shader compilation incomplete: {path}: {report}")
+              print(f"{path}: {report['compiled']} shaders compiled")
+          PY
+          test -s out/direct-metal/ios/manifest.tsv
+          test -s out/direct-metal/ios/Host/HOST_SHADER_MANIFEST.json
 
       - name: Build and package unsigned iOS IPA
         env:
           THEFT4_BUILD_JOBS: "2"
           THEFT4_RENDERER: metal
+          THEFT4_MOLTENVK_IOS_LIB_DIR: ${{ github.workspace }}/../XeniOS/build-ios-xcode/obj/iOS/Release
+          THEFT4_XENIOS_GENERATED_SHADER_DIR: ${{ github.workspace }}/../XeniOS/build-ios-xcode/generated
+          THEFT4_METAL_LIBRARIES: ${{ github.workspace }}/out/direct-metal/ios
+          THEFT4_METAL_HOST_LIBRARIES: ${{ github.workspace }}/out/direct-metal/ios/Host
         run: |
           set -euo pipefail
           ./tools/build_ios_release.sh "${{ inputs.app_version }}"
-          test -s dist/Theft4-*.ipa
+          IPA="$(find dist -maxdepth 1 -name '*.ipa' -type f -print -quit)"
+          test -n "$IPA"
+          test -s "$IPA"
+          shasum -a 256 "$IPA" | tee dist/SHA256SUMS.txt
 
-      - name: Verify IPA architecture and package contents
+      - name: Verify IPA structure and ARM64 executable
         run: |
           set -euo pipefail
           IPA="$(find dist -maxdepth 1 -name '*.ipa' -type f -print -quit)"
-          test -n "$IPA"
-          unzip -l "$IPA" | grep -q 'Payload/Theft4.app/'
+          mkdir -p "$RUNNER_TEMP/ipa-audit"
           unzip -q "$IPA" -d "$RUNNER_TEMP/ipa-audit"
           APP="$RUNNER_TEMP/ipa-audit/Payload/Theft4.app"
           test -s "$APP/Info.plist"
+          EXE=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Info.plist")
+          test -s "$APP/$EXE"
+          lipo -verify_arch arm64 "$APP/$EXE"
           /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist"
-          /usr/bin/file "$APP/"* | grep -E 'arm64|Mach-O' >/dev/null
-          shasum -a 256 "$IPA" | tee dist/SHA256SUMS.txt
 
       - name: Upload unsigned IPA
         uses: actions/upload-artifact@v4
