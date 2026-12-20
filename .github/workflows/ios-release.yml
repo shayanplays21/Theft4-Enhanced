@@ -1,0 +1,114 @@
+name: iOS iPad Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      dependency_bundle_url:
+        description: "HTTPS URL to the prepared iOS dependency bundle (.tar.gz)"
+        required: true
+        type: string
+      dependency_bundle_sha256:
+        description: "SHA-256 of that exact .tar.gz file"
+        required: true
+        type: string
+      app_version:
+        description: "Expected app version from ios/Theft4/Info.plist.in"
+        required: true
+        default: "0.3.2"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: theft4-ios-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build unsigned iPad IPA
+    runs-on: macos-26
+    timeout-minutes: 180
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          submodules: false
+          persist-credentials: false
+
+      - name: Select Xcode and install CMake
+        run: |
+          sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          brew install cmake ninja
+
+      - name: Download and verify prepared iOS dependencies
+        env:
+          BUNDLE_URL: ${{ inputs.dependency_bundle_url }}
+          BUNDLE_SHA256: ${{ inputs.dependency_bundle_sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$BUNDLE_URL" == https://* ]] || { echo "::error::Dependency URL must use HTTPS"; exit 1; }
+          [[ "$BUNDLE_SHA256" =~ ^[a-fA-F0-9]{64}$ ]] || { echo "::error::SHA-256 must be 64 hexadecimal characters"; exit 1; }
+          curl --fail --location --retry 3 --retry-all-errors "$BUNDLE_URL" -o "$RUNNER_TEMP/theft4-ios-deps.tar.gz"
+          echo "$BUNDLE_SHA256  $RUNNER_TEMP/theft4-ios-deps.tar.gz" | shasum -a 256 -c -
+          mkdir -p "$RUNNER_TEMP/theft4-ios-deps"
+          tar -xzf "$RUNNER_TEMP/theft4-ios-deps.tar.gz" -C "$RUNNER_TEMP/theft4-ios-deps"
+
+      - name: Validate dependency bundle layout
+        run: |
+          set -euo pipefail
+          ROOT="$RUNNER_TEMP/theft4-ios-deps"
+          LIB="$ROOT/MoltenVK"
+          METAL="$ROOT/metal"
+          GENERATED="$ROOT/generated"
+          for f in libMoltenVK.a libMoltenVK_ShaderConverter.a libMoltenVK_Common.a libspirv-cross.a libSPIRV-Tools.a; do
+            test -s "$LIB/$f" || { echo "::error::Missing $LIB/$f"; exit 1; }
+          done
+          test -s "$METAL/manifest.tsv"
+          test -s "$METAL/Host/HOST_SHADER_MANIFEST.json"
+          compgen -G "$METAL/*.metallib" >/dev/null
+          compgen -G "$METAL/Host/*.metallib" >/dev/null
+          test -d "$GENERATED"
+          echo "THEFT4_MOLTENVK_IOS_LIB_DIR=$LIB" >> "$GITHUB_ENV"
+          echo "THEFT4_METAL_LIBRARIES=$METAL" >> "$GITHUB_ENV"
+          echo "THEFT4_METAL_HOST_LIBRARIES=$METAL/Host" >> "$GITHUB_ENV"
+          echo "THEFT4_XENIOS_GENERATED_SHADER_DIR=$GENERATED" >> "$GITHUB_ENV"
+
+      - name: Initialize pinned source dependencies
+        run: |
+          python3 tools/setup_repo.py
+          python3 tools/setup_repo.py --check
+
+      - name: Build and package unsigned iOS IPA
+        env:
+          THEFT4_BUILD_JOBS: "2"
+          THEFT4_RENDERER: metal
+        run: |
+          set -euo pipefail
+          ./tools/build_ios_release.sh "${{ inputs.app_version }}"
+          test -s dist/Theft4-*.ipa
+
+      - name: Verify IPA architecture and package contents
+        run: |
+          set -euo pipefail
+          IPA="$(find dist -maxdepth 1 -name '*.ipa' -type f -print -quit)"
+          test -n "$IPA"
+          unzip -l "$IPA" | grep -q 'Payload/Theft4.app/'
+          unzip -q "$IPA" -d "$RUNNER_TEMP/ipa-audit"
+          APP="$RUNNER_TEMP/ipa-audit/Payload/Theft4.app"
+          test -s "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist"
+          /usr/bin/file "$APP/"* | grep -E 'arm64|Mach-O' >/dev/null
+          shasum -a 256 "$IPA" | tee dist/SHA256SUMS.txt
+
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Theft4-iPad-unsigned-IPA
+          path: |
+            dist/*.ipa
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14
