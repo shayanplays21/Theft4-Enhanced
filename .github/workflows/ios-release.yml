@@ -69,6 +69,14 @@ jobs:
           (cd ../XeniOS && python3 xenia-build.py fetchdata)
           test -f ../XeniOS/build/data_repos/game-patches/patch.py
           test -d ../XeniOS/build/data_repos/game-patches/patches
+          # XeniOS's fetchdata command stages compatibility_data.json in
+          # build/data_repos/game-compatibility, while its iOS App.cmake
+          # expects the launcher database layout below. Stage the exact
+          # fetched data at the path consumed by the iOS bundle target.
+          mkdir -p ../XeniOS/build/data_repos/xenia-manager-database/data
+          cp -R ../XeniOS/build/data_repos/game-compatibility \
+            ../XeniOS/build/data_repos/xenia-manager-database/data/game-compatibility
+          test -s ../XeniOS/build/data_repos/xenia-manager-database/data/game-compatibility/compatibility_data.json
           cmake -S ../XeniOS -B ../XeniOS/build-host-ninja -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
