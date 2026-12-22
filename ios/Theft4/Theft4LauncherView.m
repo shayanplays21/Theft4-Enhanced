@@ -431,6 +431,8 @@ static UISegmentedControl *ChoiceControl(NSArray<NSString *> *items, NSString *i
     UIStackView *astcText = (UIStackView *)astcRow.arrangedSubviews.firstObject;
     UILabel *astcTitle = (UILabel *)astcText.arrangedSubviews.firstObject;
     astcTitle.textColor = Ink(0x6BE5E7);
+    _importAESKeyButton = Action(@"IMPORT AES KEY FROM FILES", NO);
+    _importAESKeyButton.accessibilityIdentifier = @"textures.importAESKey";
     _deleteTextureCacheButton = Action(@"DELETE PREPARED TEXTURE CACHE", NO);
     _deleteTextureCacheButton.accessibilityIdentifier = @"settings.deleteTextureCache";
     BOOL showTextureCompatibility = Theft4DeviceNeedsBCTexturePreparation();
@@ -439,7 +441,7 @@ static UISegmentedControl *ChoiceControl(NSArray<NSString *> *items, NSString *i
 #endif
     if (showTextureCompatibility) {
         [systemRows insertObject:astcRow atIndex:2];
-        [systemRows insertObject:Column(@[_deleteTextureCacheButton,
+        [systemRows insertObject:Column(@[_importAESKeyButton, _deleteTextureCacheButton,
             Copy(@"Free the storage used by prepared textures. Confirmation required. Your game files and saves are kept. Devices that need ASTC must prepare textures again before Play.", 12, NO)], 7) atIndex:3];
     }
 #endif

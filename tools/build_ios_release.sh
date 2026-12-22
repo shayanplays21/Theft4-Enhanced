@@ -24,7 +24,7 @@ developer_dir="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
 cmake_bin="${CMAKE_BIN:-$(command -v cmake || true)}"
 build_jobs="${THEFT4_BUILD_JOBS:-4}"
 library_dir="${THEFT4_MOLTENVK_IOS_LIB_DIR:-${repo_root:h}/XeniOS/build-ios-xcode/obj/iOS/Release}"
-shader_dir="${THEFT4_XENIOS_GENERATED_SHADER_DIR:-${library_dir:h:h:h}/generated}"
+shader_dir="${THEFT4_XENIOS_GENERATED_SHADER_DIR:-${repo_root:h}/XeniOS/build-ios-xcode/generated}"
 plist_template="$repo_root/ios/Theft4/Info.plist.in"
 app_path="$repo_root/out/build/ios-device-release/theft4/Release/Theft4.app"
 
@@ -48,12 +48,21 @@ required_libraries=(
   libspirv-cross.a
   libSPIRV-Tools.a
 )
-for library in $required_libraries; do
-  if [[ ! -f "$library_dir/$library" ]]; then
-    print -u2 "Missing iPhoneOS ARM64 dependency: $library_dir/$library"
-    exit 66
-  fi
-done
+# The direct Metal renderer does not use the optional XeniOS/MoltenVK
+# capability probe. Only require these archives for an explicit Vulkan build,
+# or when a complete probe archive set has been supplied.
+if [[ "${THEFT4_RENDERER:-metal}" == "vulkan" || -f "$library_dir/libMoltenVK.a" ]]; then
+  for library in $required_libraries; do
+    if [[ ! -f "$library_dir/$library" ]]; then
+      print -u2 "Missing iPhoneOS ARM64 dependency: $library_dir/$library"
+      exit 66
+    fi
+  done
+else
+  library_dir="$repo_root/out/optional-xenios-ios-libs"
+  /bin/mkdir -p "$library_dir"
+  print "Skipping optional XeniOS/MoltenVK Vulkan capability probe; building direct Metal."
+fi
 
 plist_string_value() {
   local key="$1"

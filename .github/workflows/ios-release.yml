@@ -1,0 +1,125 @@
+name: iOS iPad Release
+
+on:
+  push:
+    branches: [feature/local-aes-key-import]
+    paths:
+      - '.github/workflows/ios-release.yml'
+      - 'CMakeLists.txt'
+      - 'CMakePresets.json'
+      - 'cmake/**'
+      - 'ios/**'
+      - 'tools/**'
+      - 'thirdparty/**'
+      - 'glue/**'
+      - 'tests/ios/**'
+  workflow_dispatch:
+    inputs:
+      app_version:
+        description: "Expected app version from ios/Theft4/Info.plist.in"
+        required: true
+        default: "0.3.2"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: theft4-ios-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build unsigned iPad IPA
+    runs-on: macos-26
+    timeout-minutes: 360
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          submodules: false
+          persist-credentials: false
+
+      - name: Select Xcode and install build tools
+        run: |
+          set -euo pipefail
+          sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          brew install cmake ninja
+          if ! xcodebuild -showComponent MetalToolchain -json >/dev/null 2>&1; then
+            xcodebuild -downloadComponent MetalToolchain
+          fi
+
+      - name: Initialize pinned Theft4 dependencies
+        run: |
+          set -euo pipefail
+          python3 tools/setup_repo.py
+          python3 tools/setup_repo.py --check
+
+      - name: Configure direct Metal-only release
+        run: |
+          set -euo pipefail
+          # The release renderer is direct Metal. XeniOS/MoltenVK is only an
+          # optional legacy Vulkan capability probe; current XeniOS CMake
+          # intentionally does not build those MoltenVK targets for iOS.
+          echo "Building direct Metal release; optional Vulkan probe omitted."
+
+      - name: Export and compile the complete Metal shader libraries
+        run: |
+          set -euo pipefail
+          cmake -S tools/direct-metal -B out/direct-metal/build -DCMAKE_BUILD_TYPE=Release
+          cmake --build out/direct-metal/build --parallel 2
+          out/direct-metal/build/metal_shader_export out/direct-metal/corpus
+          out/direct-metal/build/metal_host_shader_export out/direct-metal/host-corpus
+          python3 tools/direct-metal/compile_shaders.py out/direct-metal/corpus out/direct-metal/ios --platform ios --jobs 2
+          python3 tools/direct-metal/compile_shaders.py out/direct-metal/host-corpus out/direct-metal/ios/Host --platform ios --jobs 2
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          for path in (Path("out/direct-metal/ios/COMPILATION.json"),
+                       Path("out/direct-metal/ios/Host/COMPILATION.json")):
+              report = json.loads(path.read_text())
+              if report["sources"] == 0 or report["rejected"]:
+                  raise SystemExit(f"Metal shader compilation incomplete: {path}: {report}")
+              print(f"{path}: {report['compiled']} shaders compiled")
+          PY
+          test -s out/direct-metal/ios/manifest.tsv
+          test -s out/direct-metal/ios/Host/HOST_SHADER_MANIFEST.json
+
+      - name: Build and package unsigned iOS IPA
+        env:
+          THEFT4_BUILD_JOBS: "2"
+          THEFT4_RENDERER: metal
+          THEFT4_METAL_LIBRARIES: ${{ github.workspace }}/out/direct-metal/ios
+          THEFT4_METAL_HOST_LIBRARIES: ${{ github.workspace }}/out/direct-metal/ios/Host
+        run: |
+          set -euo pipefail
+          ./tools/build_ios_release.sh "${{ inputs.app_version }}"
+          IPA="$(find dist -maxdepth 1 -name '*.ipa' -type f -print -quit)"
+          test -n "$IPA"
+          test -s "$IPA"
+          shasum -a 256 "$IPA" | tee dist/SHA256SUMS.txt
+
+      - name: Verify IPA structure and ARM64 executable
+        run: |
+          set -euo pipefail
+          IPA="$(find dist -maxdepth 1 -name '*.ipa' -type f -print -quit)"
+          mkdir -p "$RUNNER_TEMP/ipa-audit"
+          unzip -q "$IPA" -d "$RUNNER_TEMP/ipa-audit"
+          APP="$RUNNER_TEMP/ipa-audit/Payload/Theft4.app"
+          test -s "$APP/Info.plist"
+          EXE=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Info.plist")
+          test -s "$APP/$EXE"
+          lipo -verify_arch arm64 "$APP/$EXE"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist"
+
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Theft4-iPad-unsigned-IPA
+          path: |
+            dist/*.ipa
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14
