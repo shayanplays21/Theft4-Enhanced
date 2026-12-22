@@ -90,11 +90,33 @@ jobs:
       - name: Build required iPhoneOS MoltenVK and SPIR-V archives
         run: |
           set -euo pipefail
+          # Xcode is a multi-configuration generator. XeniOS imports its
+          # native macOS shader compiler as a build-time executable; give that
+          # imported target an explicit Release location and map other Xcode
+          # configurations to it. This prevents CMake from trying to resolve a
+          # nonexistent Debug variant of the host tool.
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path("../XeniOS/cmake/ios/ShaderCompiler.cmake")
+          source = path.read_text()
+          old = '''set_target_properties(xenia-shader-cc PROPERTIES
+  IMPORTED_LOCATION "${XENIA_IOS_HOST_SHADER_COMPILER}")'''
+          new = '''set_target_properties(xenia-shader-cc PROPERTIES
+  IMPORTED_CONFIGURATIONS "RELEASE"
+  IMPORTED_LOCATION "${XENIA_IOS_HOST_SHADER_COMPILER}"
+  IMPORTED_LOCATION_RELEASE "${XENIA_IOS_HOST_SHADER_COMPILER}"
+  MAP_IMPORTED_CONFIG_DEBUG Release
+  MAP_IMPORTED_CONFIG_RELWITHDEBINFO Release
+  MAP_IMPORTED_CONFIG_MINSIZEREL Release)'''
+          if old not in source:
+              raise SystemExit("Unexpected XeniOS ShaderCompiler.cmake; refusing an unsafe patch")
+          path.write_text(source.replace(old, new, 1))
+          PY
           cmake -S ../XeniOS -B ../XeniOS/build-ios-xcode -G Xcode \
             -DCMAKE_SYSTEM_NAME=iOS \
             -DCMAKE_OSX_SYSROOT=iphoneos \
             -DCMAKE_OSX_ARCHITECTURES=arm64 \
-            -DXENIA_ENABLE_IOS_MOLTENVK=ON \
+            -DCMAKE_CONFIGURATION_TYPES=Release \
             -DXENIA_IOS_HOST_SHADER_COMPILER=${{ github.workspace }}/../XeniOS/build-ios-host-tools/xenia-shader-cc
           cmake --build ../XeniOS/build-ios-xcode --config Release \
             --target MoltenVK MoltenVK_Common MoltenVK_ShaderConverter \
