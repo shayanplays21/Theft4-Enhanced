@@ -1,11 +1,14 @@
 # Build Theft4 0.3.2 for iPhone and iPad
 
-Use Release for gameplay. The default build entry points now select the live
+Use Release for gameplay. The default build entry points select the live
 **direct Metal** game renderer explicitly. They require offline iPhoneOS game
 and host shader libraries and do not silently choose the legacy Vulkan route
-when those inputs are missing. Legacy Vulkan/MoltenVK archives remain build
-prerequisites; their presence does not mean normal Metal gameplay submits through
-that backend.
+when those inputs are missing.
+
+The direct Metal release does not need the optional XeniOS/MoltenVK Vulkan
+capability probe. The release script skips that probe when its archives are
+absent. An explicit Vulkan build, or a Metal build that enables the optional
+probe, still requires the five iPhoneOS ARM64 archives listed below.
 
 0.3 source is committed to main. The local M5 build and host checks do not establish
 that a completely fresh machine or public sideload package has been validated.
@@ -20,11 +23,12 @@ See [release status](THEFT4_0.3_MAIN_INTEGRATION.md),
   local installation. A deployment minimum is not a performance guarantee.
 - An Apple team/account for development signing, or a compatible sideloading
   tool for signing a public unsigned IPA.
-- The existing iPhoneOS Release archives: `libMoltenVK.a`,
-  `libMoltenVK_ShaderConverter.a`, `libMoltenVK_Common.a`, `libspirv-cross.a`,
-  `libSPIRV-Tools.a`. Set `THEFT4_MOLTENVK_IOS_LIB_DIR` if they are not under the
-  sibling `XeniOS/build-ios-xcode/obj/iOS/Release` directory. Do not substitute
-  simulator/macOS archives. Self-contained dependency packaging remains work.
+- For the optional Vulkan capability probe only: the existing iPhoneOS Release
+  archives `libMoltenVK.a`, `libMoltenVK_ShaderConverter.a`,
+  `libMoltenVK_Common.a`, `libspirv-cross.a`, and `libSPIRV-Tools.a`.
+  Set `THEFT4_MOLTENVK_IOS_LIB_DIR` to their directory. Do not substitute
+  simulator/macOS archives. A normal direct Metal release skips this optional
+  dependency set when it is not supplied.
 
 Initialize dependencies without discarding local changes:
 
@@ -91,12 +95,12 @@ when installing or verifying a launcher-only update.
 ## Prepare a public unsigned sideload package
 
 ```sh
-THEFT4_MOLTENVK_IOS_LIB_DIR=/absolute/path/to/ios-release-libraries \
-  ./tools/build_ios_release.sh 0.3.2
+./tools/build_ios_release.sh 0.3.2
 ```
 
 The script explicitly enables direct Metal and its normal-launch default, selects
-the supplied offline shaders, disables private game-asset draw capture, applies
+the supplied offline shaders, skips the optional XeniOS/MoltenVK probe when its
+archives are absent, disables private game-asset draw capture, applies
 public source-prefix maps, verifies real `-O3 -DNDEBUG` compiler arguments and
 runs the existing IPA privacy/architecture audit. It disables development signing
 and packages under `dist/`; it does not publish a GitHub or TestFlight release.
