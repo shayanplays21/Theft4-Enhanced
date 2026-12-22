@@ -1,10 +1,11 @@
 # GitHub Actions iOS build
 
 The **iOS iPad Release** workflow builds an unsigned ARM64 IPA on a GitHub-hosted
-macOS runner. It prepares the repository's pinned dependencies, builds the
-required iPhoneOS MoltenVK/SPIR-V archives from the public XeniOS reference
-checkout, exports and compiles the complete checked-in Theft4 Metal shader
-corpus, then invokes the repository's own Release/IPA packaging script.
+macOS runner. It prepares the repository's pinned dependencies, exports and
+compiles the complete Theft4 Metal shader corpus, then invokes the repository's
+own Release/IPA packaging script. The direct Metal build skips the optional
+XeniOS/MoltenVK Vulkan capability probe; it does not try to build XeniOS's
+macOS-only MoltenVK targets for iOS.
 
 ## Run it
 
@@ -23,7 +24,9 @@ user texture caches.
 ## What the workflow checks
 
 - Xcode and the iPhoneOS SDK are available.
-- The five required XeniOS-built iPhoneOS ARM64 static archives exist.
+- The direct Metal release is configured without the optional Vulkan probe.
+  If a complete iPhoneOS MoltenVK archive set is explicitly supplied, the
+  release script validates all five archives before enabling that probe.
 - Both game and host Metal shader compilations produce non-empty, rejection-free
   reports and their manifests.
 - The Theft4 Release build passes the repository's optimization/privacy checks.
