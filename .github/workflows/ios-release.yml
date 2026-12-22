@@ -57,73 +57,13 @@ jobs:
           python3 tools/setup_repo.py
           python3 tools/setup_repo.py --check
 
-      - name: Build native macOS shader compiler and host libraries
+      - name: Configure direct Metal-only release
         run: |
           set -euo pipefail
-          git clone --recurse-submodules --branch xenios https://github.com/xenios-jp/XeniOS.git ../XeniOS
-          (cd ../XeniOS && python3 xenia-build.py slang)
-          test -x ../XeniOS/.slang/2026.8/bin/slangc
-          # XeniOS's assembler generator imports patch.py from its pinned
-          # game-patches data checkout. This is a data-repository prerequisite,
-          # not a third-party Python package.
-          (cd ../XeniOS && python3 xenia-build.py fetchdata)
-          test -f ../XeniOS/build/data_repos/game-patches/patch.py
-          test -d ../XeniOS/build/data_repos/game-patches/patches
-          # XeniOS's fetchdata command stages compatibility_data.json in
-          # build/data_repos/game-compatibility, while its iOS App.cmake
-          # expects the launcher database layout below. Stage the exact
-          # fetched data at the path consumed by the iOS bundle target.
-          mkdir -p ../XeniOS/build/data_repos/xenia-manager-database/data
-          cp -R ../XeniOS/build/data_repos/game-compatibility \
-            ../XeniOS/build/data_repos/xenia-manager-database/data/game-compatibility
-          test -s ../XeniOS/build/data_repos/xenia-manager-database/data/game-compatibility/compatibility_data.json
-          cmake -S ../XeniOS -B ../XeniOS/build-host-ninja -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
-          cmake --build ../XeniOS/build-host-ninja --target glslang SPIRV-Tools-opt SPIRV-Tools-static --parallel 2
-          cmake -S ../XeniOS/cmake/ios/host_tools -B ../XeniOS/build-ios-host-tools -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DXENIA_HOST_LIBRARY_DIR=${{ github.workspace }}/../XeniOS/build-host-ninja/obj/macOS
-          cmake --build ../XeniOS/build-ios-host-tools --target xenia-shader-cc --parallel 2
-          test -x ../XeniOS/build-ios-host-tools/xenia-shader-cc
-
-      - name: Build required iPhoneOS MoltenVK and SPIR-V archives
-        run: |
-          set -euo pipefail
-          # Xcode is a multi-configuration generator. XeniOS imports its
-          # native macOS shader compiler as a build-time executable; give that
-          # imported target an explicit Release location and map other Xcode
-          # configurations to it. This prevents CMake from trying to resolve a
-          # nonexistent Debug variant of the host tool.
-          python3 - <<'PY'
-          from pathlib import Path
-          path = Path("../XeniOS/cmake/ios/ShaderCompiler.cmake")
-          source = path.read_text()
-          old = '''set_target_properties(xenia-shader-cc PROPERTIES
-  IMPORTED_LOCATION "${XENIA_IOS_HOST_SHADER_COMPILER}")'''
-          new = '''set_target_properties(xenia-shader-cc PROPERTIES
-  IMPORTED_CONFIGURATIONS "RELEASE"
-  IMPORTED_LOCATION "${XENIA_IOS_HOST_SHADER_COMPILER}"
-  IMPORTED_LOCATION_RELEASE "${XENIA_IOS_HOST_SHADER_COMPILER}"
-  MAP_IMPORTED_CONFIG_DEBUG Release
-  MAP_IMPORTED_CONFIG_RELWITHDEBINFO Release
-  MAP_IMPORTED_CONFIG_MINSIZEREL Release)'''
-          if old not in source:
-              raise SystemExit("Unexpected XeniOS ShaderCompiler.cmake; refusing an unsafe patch")
-          path.write_text(source.replace(old, new, 1))
-          PY
-          cmake -S ../XeniOS -B ../XeniOS/build-ios-xcode -G Xcode \
-            -DCMAKE_SYSTEM_NAME=iOS \
-            -DCMAKE_OSX_SYSROOT=iphoneos \
-            -DCMAKE_OSX_ARCHITECTURES=arm64 \
-            -DCMAKE_CONFIGURATION_TYPES=Release \
-            -DXENIA_IOS_HOST_SHADER_COMPILER=${{ github.workspace }}/../XeniOS/build-ios-host-tools/xenia-shader-cc
-          cmake --build ../XeniOS/build-ios-xcode --config Release \
-            --target MoltenVK MoltenVK_Common MoltenVK_ShaderConverter \
-                     spirv-cross SPIRV-Tools-static --parallel 2
-          for f in libMoltenVK.a libMoltenVK_ShaderConverter.a libMoltenVK_Common.a libspirv-cross.a libSPIRV-Tools.a; do
-            test -s "../XeniOS/build-ios-xcode/obj/iOS/Release/$f" || { echo "::error::XeniOS did not produce $f"; exit 1; }
-          done
+          # The release renderer is direct Metal. XeniOS/MoltenVK is only an
+          # optional legacy Vulkan capability probe; current XeniOS CMake
+          # intentionally does not build those MoltenVK targets for iOS.
+          echo "Building direct Metal release; optional Vulkan probe omitted."
 
       - name: Export and compile the complete Metal shader libraries
         run: |
@@ -151,8 +91,6 @@ jobs:
         env:
           THEFT4_BUILD_JOBS: "2"
           THEFT4_RENDERER: metal
-          THEFT4_MOLTENVK_IOS_LIB_DIR: ${{ github.workspace }}/../XeniOS/build-ios-xcode/obj/iOS/Release
-          THEFT4_XENIOS_GENERATED_SHADER_DIR: ${{ github.workspace }}/../XeniOS/build-ios-xcode/generated
           THEFT4_METAL_LIBRARIES: ${{ github.workspace }}/out/direct-metal/ios
           THEFT4_METAL_HOST_LIBRARIES: ${{ github.workspace }}/out/direct-metal/ios/Host
         run: |
